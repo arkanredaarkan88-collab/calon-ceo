@@ -1,0 +1,108 @@
+name: Build Calon CEO POS APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: 'Version Code (naikkan +1 tiap update, contoh: 2)'
+        required: false
+        default: ''
+      version_name:
+        description: 'Version Name (contoh: 1.1.0)'
+        required: false
+        default: ''
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK Platform 34 & Build Tools
+        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Validate & Decode Permanent Keystore from GitHub Secrets
+        id: keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::GitHub Secrets belum lengkap! Wajib isi: KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD."
+            echo "Build dihentikan agar tidak memakai kunci acak (yang membuat update gagal menimpa APK lama)."
+            exit 1
+          fi
+
+          KS_PATH="$RUNNER_TEMP/calonceo-release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KS_PATH"
+          echo "KEYSTORE_FILE=$KS_PATH" >> "$GITHUB_ENV"
+
+          echo "Memeriksa validitas keystore & SHA-256 fingerprint..."
+          keytool -list -v -keystore "$KS_PATH" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" | grep -E "Alias name:|Valid from:|SHA256:"
+
+      - name: Resolve Version Code & Name
+        id: ver
+        run: |
+          BASE_CODE=$(grep '^APP_VERSION_CODE=' gradle.properties | cut -d'=' -f2 | tr -d ' \r')
+          BASE_NAME=$(grep '^APP_VERSION_NAME=' gradle.properties | cut -d'=' -f2 | tr -d ' \r')
+
+          IN_CODE="${{ github.event.inputs.version_code }}"
+          IN_NAME="${{ github.event.inputs.version_name }}"
+
+          FINAL_CODE="${IN_CODE:-$BASE_CODE}"
+          FINAL_NAME="${IN_NAME:-$BASE_NAME}"
+
+          echo "FINAL_CODE=$FINAL_CODE" >> "$GITHUB_ENV"
+          echo "FINAL_NAME=$FINAL_NAME" >> "$GITHUB_ENV"
+          echo "Building Calon CEO POS v${FINAL_NAME} (versionCode=${FINAL_CODE})"
+
+      - name: Build Signed Release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          gradle assembleRelease --no-daemon --stacktrace             -PAPP_VERSION_CODE="$FINAL_CODE"             -PAPP_VERSION_NAME="$FINAL_NAME"
+
+      - name: Verify APK Signature Fingerprint
+        run: |
+          APK_PATH=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "::error::APK release tidak ditemukan!"
+            exit 1
+          fi
+          echo "APK_PATH=$APK_PATH" >> "$GITHUB_ENV"
+          echo "Verifikasi tanda tangan digital APK:"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$APK_PATH"
+
+      - name: Upload Release APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CalonCEO-POS-v${{ env.FINAL_NAME }}-build${{ env.FINAL_CODE }}
+          path: ${{ env.APK_PATH }}
+          retention-days: 30
+
+      - name: Cleanup Keystore from Runner
+        if: always()
+        run: rm -f "$RUNNER_TEMP/calonceo-release.jks"
+        
