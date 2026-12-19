@@ -22,6 +22,21 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      - name: Extract CalonCEO-POS-Android.zip if present
+        run: |
+          if [ -f "CalonCEO-POS-Android.zip" ]; then
+            unzip -o CalonCEO-POS-Android.zip -d extracted_src
+            if [ -f "extracted_src/build.gradle" ]; then
+              cp -r extracted_src/. .
+            else
+              NESTED_DIR=$(find extracted_src -maxdepth 2 -name "build.gradle" -exec dirname {} \; | head -n 1)
+              if [ -n "$NESTED_DIR" ]; then
+                cp -r "$NESTED_DIR"/. .
+              fi
+            fi
+            rm -rf extracted_src
+          fi
+
       - name: Setup Java 17 (Temurin)
         uses: actions/setup-java@v4
         with:
@@ -82,7 +97,9 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          gradle assembleRelease --no-daemon --stacktrace             -PAPP_VERSION_CODE="$FINAL_CODE"             -PAPP_VERSION_NAME="$FINAL_NAME"
+          gradle assembleRelease --no-daemon --stacktrace \
+            -PAPP_VERSION_CODE="$FINAL_CODE" \
+            -PAPP_VERSION_NAME="$FINAL_NAME"
 
       - name: Verify APK Signature Fingerprint
         run: |
