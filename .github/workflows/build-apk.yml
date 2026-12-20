@@ -37,6 +37,12 @@ jobs:
             rm -rf extracted_src
           fi
 
+      - name: Fix Duplicate Kotlin Stdlib Dependencies
+        run: |
+          if [ -f "app/build.gradle" ] && ! grep -q "kotlin-bom:1.8.22" app/build.gradle; then
+            printf '\ndependencies {\n    implementation(platform("org.jetbrains.kotlin:kotlin-bom:1.8.22"))\n}\n' >> app/build.gradle
+          fi
+
       - name: Setup Java 17 (Temurin)
         uses: actions/setup-java@v4
         with:
