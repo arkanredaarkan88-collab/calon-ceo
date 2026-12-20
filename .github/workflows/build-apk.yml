@@ -49,6 +49,9 @@ jobs:
               exit 1
             fi
 
+            if [ -d "$ROOT_DIR/app/src" ] && [ -d "app/src" ]; then
+              rm -rf app/src
+            fi
             cp -r "$ROOT_DIR"/. .
             rm -rf extracted_src
           elif [ ! -f "settings.gradle" ] && [ ! -f "settings.gradle.kts" ] && [ ! -f "build.gradle" ] && [ ! -f "build.gradle.kts" ]; then
@@ -127,19 +130,24 @@ jobs:
             BASE_NAME=$(grep '^APP_VERSION_NAME=' gradle.properties | head -n 1 | cut -d'=' -f2- | tr -d ' \r' || true)
           fi
 
-          if [ -z "$BASE_CODE" ]; then
-            echo "::warning::APP_VERSION_CODE tidak ditemukan di gradle.properties, fallback ke 1."
-          fi
-          if [ -z "$BASE_NAME" ]; then
-            echo "::warning::APP_VERSION_NAME tidak ditemukan di gradle.properties, fallback ke 1.0.0."
-          fi
-
-          FINAL_CODE="${IN_CODE:-${BASE_CODE:-1}}"
-          FINAL_NAME="${IN_NAME:-${BASE_NAME:-1.0.0}}"
+          FINAL_CODE="${IN_CODE:-${BASE_CODE:-2}}"
+          FINAL_NAME="${IN_NAME:-${BASE_NAME:-1.1.0}}"
 
           echo "FINAL_CODE=$FINAL_CODE" >> "$GITHUB_ENV"
           echo "FINAL_NAME=$FINAL_NAME" >> "$GITHUB_ENV"
           echo "Building Calon CEO POS v${FINAL_NAME} (versionCode=${FINAL_CODE})"
+
+          GRADLE_FILE=""
+          if [ -f "app/build.gradle" ]; then
+            GRADLE_FILE="app/build.gradle"
+          elif [ -f "app/build.gradle.kts" ]; then
+            GRADLE_FILE="app/build.gradle.kts"
+          fi
+          if [ -n "$GRADLE_FILE" ]; then
+            sed -i -E "s/^([[:space:]]*versionCode([[:space:]]*=[[:space:]]*|[[:space:]]+))[0-9]+/\1${FINAL_CODE}/" "$GRADLE_FILE"
+            sed -i -E "s/^([[:space:]]*versionName([[:space:]]*=[[:space:]]*|[[:space:]]+)[\"'])[^\"']*([\"'])/\1${FINAL_NAME}\3/" "$GRADLE_FILE"
+            grep -E "versionCode|versionName" "$GRADLE_FILE" || true
+          fi
 
       - name: Build Signed Release APK
         env:
@@ -175,4 +183,3 @@ jobs:
       - name: Cleanup Keystore from Runner
         if: always()
         run: rm -f "$RUNNER_TEMP/calonceo-release.jks"
-        
